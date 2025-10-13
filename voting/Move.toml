@@ -1,0 +1,7 @@
+[package]
+name = "voting"
+edition = "2024.beta"
+
+[addresses]
+voting = "0x0"
+
