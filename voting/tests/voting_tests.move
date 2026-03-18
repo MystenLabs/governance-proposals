@@ -238,7 +238,7 @@ fun staker_vote_remove_revote() {
         });
 
         proposal.vote_as_staker(&mut voting_stake, vote_option::new_no_vote(), clock, runner.ctx());
-        assert!(voting_stake.vote(proposal_id).is_no());
+        assert!(voting_stake.get_vote_for_proposal(proposal_id).is_no());
         runner.system_tx!(|system, _ctx| {
             let p = proposal.progress(system);
             assert!(p.no() == 10 * mist);
@@ -258,7 +258,7 @@ fun staker_vote_remove_revote() {
             clock,
             runner.ctx(),
         );
-        assert!(voting_stake.vote(proposal_id).is_yes());
+        assert!(voting_stake.get_vote_for_proposal(proposal_id).is_yes());
         runner.system_tx!(|system, _ctx| {
             let p = proposal.progress(system);
             assert!(p.yes() == 10 * mist);

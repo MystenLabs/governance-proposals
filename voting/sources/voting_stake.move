@@ -66,20 +66,20 @@ public fun validator_address(voting_stake: &VotingStake): address {
     voting_stake.validator_address
 }
 
-public fun vote(stake: &VotingStake, vote_id: ID): VoteOption {
-    assert!(stake.votes.contains(&vote_id), EVoteNotCast);
-    *stake.votes.get(&vote_id)
+public fun get_vote_for_proposal(stake: &VotingStake, proposal_id: ID): VoteOption {
+    assert!(stake.votes.contains(&proposal_id), EVoteNotCast);
+    *stake.votes.get(&proposal_id)
 }
 
-public(package) fun add_vote(stake: &mut VotingStake, vote_id: ID, vote: VoteOption) {
+public(package) fun add_vote(stake: &mut VotingStake, proposal_id: ID, vote: VoteOption) {
     assert!(stake.votes.length() < MAX_VOTES, EVoteLimitReached);
-    assert!(!stake.votes.contains(&vote_id), EVoteAlreadyCast);
-    stake.votes.insert(vote_id, vote);
+    assert!(!stake.votes.contains(&proposal_id), EVoteAlreadyCast);
+    stake.votes.insert(proposal_id, vote);
 }
 
-public(package) fun remove_vote(stake: &mut VotingStake, vote_id: ID): VoteOption {
-    assert!(stake.votes.contains(&vote_id), EVoteNotCast);
-    let (_, vote) = stake.votes.remove(&vote_id);
+public(package) fun remove_vote(stake: &mut VotingStake, proposal_id: ID): VoteOption {
+    assert!(stake.votes.contains(&proposal_id), EVoteNotCast);
+    let (_, vote) = stake.votes.remove(&proposal_id);
     vote
 }
 

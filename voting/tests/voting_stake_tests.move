@@ -93,7 +93,7 @@ fun voting_stake_read_uncast_vote_aborts() {
             voting_stake = voting_stake::new(system, staked_sui, ctx);
         });
 
-        voting_stake.vote(object::id(proposal));
+        voting_stake.get_vote_for_proposal(object::id(proposal));
         abort
     });
 }
