@@ -8,6 +8,8 @@ use sui::sui::SUI;
 use sui::vec_map::{Self, VecMap};
 use sui_system::sui_system::{SuiSystemState, active_validator_addresses};
 use voting::vote_option::VoteOption;
+use voting::vote_progress::{Self, VoteProgress};
+use voting::voting_result::{Self, VotingResult};
 use voting::voting_stake::VotingStake;
 
 /// Tries to vote as a non-active validator!
@@ -65,13 +67,6 @@ public struct Proposal has key {
     active_data: Option<ActiveProposalData>,
 }
 
-public enum VotingResult has copy, drop, store {
-    Pending,
-    Passed,
-    NotPassed,
-    Vetoed,
-}
-
 public struct ActiveProposalData has store {
     result: VotingResult,
     end_timestamp_ms: u64,
@@ -100,7 +95,7 @@ public fun create_and_share(description: String, ctx: &mut TxContext) {
 public fun withdraw_fee(proposal: &mut Proposal, ctx: &mut TxContext): Balance<SUI> {
     assert!(proposal.proposer == ctx.sender(), ENotProposer);
     assert!(
-        proposal.active_data.is_some_and!(|data| data.result == VotingResult::Passed),
+        proposal.active_data.is_some_and!(|data| data.result == voting_result::passed()),
         EFeeNotWithdrawable,
     );
     proposal.active_data.borrow_mut().fee.withdraw_all()
@@ -183,6 +178,66 @@ public fun remove_staker_vote(proposal: &mut Proposal, stake: &mut VotingStake) 
         *validator_vote.total_staker_votes.get(&selected_option) - staker_vote;
 }
 
+/// Compute the current vote tallies by aggregating all validator and staker votes.
+/// For each active validator:
+/// - Staker votes are counted individually per option
+/// - The validator's own vote (if cast) carries the remaining weight (validator_stake - staker_votes)
+public fun progress(proposal: &Proposal, system_state: &mut SuiSystemState): VoteProgress {
+    let mut yes_stakes = 0;
+    let mut no_stakes = 0;
+    let mut abstain_stakes = 0;
+    let mut no_with_veto_stakes = 0;
+
+    let active_validator_set = system_state.active_validator_addresses();
+    let mut validators_total_stake = 0;
+
+    active_validator_set.do!(|validator| {
+        let validator_stake = system_state.validator_stake_amount(validator);
+        validators_total_stake = validators_total_stake + validator_stake;
+
+        if (!proposal.validator_votes.contains(&validator)) return;
+        let validator_vote = &proposal.validator_votes[&validator];
+
+        let (options, stakes) = (*&validator_vote.total_staker_votes).into_keys_values();
+        let mut total_explicit_stake = 0;
+
+        options.zip_do!(stakes, |option, stake| {
+            total_explicit_stake = total_explicit_stake + stake;
+            if (option.is_yes()) {
+                yes_stakes = yes_stakes + stake;
+            } else if (option.is_no()) {
+                no_stakes = no_stakes + stake;
+            } else if (option.is_abstain()) {
+                abstain_stakes = abstain_stakes + stake;
+            } else if (option.is_no_with_veto()) {
+                no_with_veto_stakes = no_with_veto_stakes + stake;
+            }
+        });
+
+        if (validator_vote.vote.is_some()) {
+            let vote = *validator_vote.vote.borrow();
+            let remaining = validator_stake - total_explicit_stake;
+            if (vote.is_yes()) {
+                yes_stakes = yes_stakes + remaining;
+            } else if (vote.is_no()) {
+                no_stakes = no_stakes + remaining;
+            } else if (vote.is_abstain()) {
+                abstain_stakes = abstain_stakes + remaining;
+            } else if (vote.is_no_with_veto()) {
+                no_with_veto_stakes = no_with_veto_stakes + remaining;
+            }
+        }
+    });
+
+    vote_progress::new(
+        yes_stakes,
+        no_stakes,
+        abstain_stakes,
+        no_with_veto_stakes,
+        validators_total_stake,
+    )
+}
+
 /// Finalize the vote:
 /// The vote can be finalized iff:
 /// 1. The vote is not in the pre-vote phase
@@ -200,86 +255,27 @@ public fun remove_staker_vote(proposal: &mut Proposal, stake: &mut VotingStake) 
 /// The "fee" can only be returned to the proposer if the vote was finalized as `Passed`
 public fun finalize(proposal: &mut Proposal, system_state: &mut SuiSystemState, clock: &Clock) {
     assert!(!proposal.is_pre_vote(), ECannotFinalizePreVoteProposal);
-    // Verify we have not already finalized
     assert!(!proposal.is_finalized(), EVotingAlreadyFinalized);
 
-    let mut yes_stakes = 0;
-    let mut no_stakes = 0;
-    let mut abstain_stakes = 0;
-    let mut no_with_veto_stakes = 0;
+    let progress = proposal.progress(system_state);
+    let total_stake = progress.total_stake() as u128;
 
-    let active_validator_set = system_state.active_validator_addresses();
-    let mut validators_total_stake = 0;
-
-    // collect data from all validators
-    active_validator_set.do!(|validator| {
-        // TODO: This has to be exposed from sui_system!
-        let validator_stake = system_state.validator_stake_amount(validator);
-        // Collect the total stake of all active validators
-        validators_total_stake = validators_total_stake + validator_stake;
-
-        // Collect the votes for each validator
-        let validator_vote = proposal.validator_vote_mut(validator);
-
-        // Collect the votes for each validator
-        let (option, stake) = (*&validator_vote.total_staker_votes).into_keys_values();
-
-        let mut total_explicit_stake = 0;
-
-        option.zip_do!(stake, |option, stake| {
-            total_explicit_stake = total_explicit_stake + stake;
-            if (option.is_yes()) {
-                yes_stakes = yes_stakes + stake;
-            } else if (option.is_no()) {
-                no_stakes = no_stakes + stake;
-            } else if (option.is_abstain()) {
-                abstain_stakes = abstain_stakes + stake;
-            } else if (option.is_no_with_veto()) {
-                no_with_veto_stakes = no_with_veto_stakes + stake;
-            }
-        });
-
-        // If the validator has voted, we are adding the remaining weight
-        // to the chosen vote.
-        if (validator_vote.vote.is_some()) {
-            let validator_vote = *validator_vote.vote.borrow();
-            if (validator_vote.is_yes()) {
-                yes_stakes = yes_stakes + (validator_stake - total_explicit_stake);
-            } else if (validator_vote.is_no()) {
-                no_stakes = no_stakes + (validator_stake - total_explicit_stake);
-            } else if (validator_vote.is_abstain()) {
-                abstain_stakes = abstain_stakes + (validator_stake - total_explicit_stake);
-            } else if (validator_vote.is_no_with_veto()) {
-                no_with_veto_stakes =
-                    no_with_veto_stakes + (validator_stake - total_explicit_stake);
-            }
-        }
-    });
+    let passed = (progress.yes() as u128) * 3 > total_stake * 2;
+    let vetoed = (progress.no_with_veto() as u128) * 3 > total_stake;
+    let failed =
+        ((progress.no() + progress.abstain() + progress.no_with_veto()) as u128) * 2 > total_stake;
 
     let active_data = proposal.active_data.borrow_mut();
-
-    let total_stake = validators_total_stake as u128;
-
-    // A proposal passes if yes votes exceed 2/3 of total stake.
-    let passed = (yes_stakes as u128) * 3 > total_stake * 2;
-
-    // A proposal is vetoed if no-with-veto exceeds 1/3 of total stake.
-    let vetoed = (no_with_veto_stakes as u128) * 3 > total_stake;
-
-    // A proposal fails early if no + abstain + no_with_veto exceed 1/2 of total stake.
-    let failed = ((no_stakes + abstain_stakes + no_with_veto_stakes) as u128) * 2 > total_stake;
-
     let duration_reached = clock.timestamp_ms() >= active_data.end_timestamp_ms;
 
-    // We can finalize if the duration has been reached, or an early-termination threshold is met.
     assert!(duration_reached || passed || vetoed || failed, EVotingStillOpen);
 
     active_data.result = if (vetoed) {
-        VotingResult::Vetoed
+        voting_result::vetoed()
     } else if (passed) {
-        VotingResult::Passed
+        voting_result::passed()
     } else {
-        VotingResult::NotPassed
+        voting_result::not_passed()
     };
 }
 
@@ -298,7 +294,7 @@ public(package) fun activate(
         .active_data
         .fill(ActiveProposalData {
             fee,
-            result: VotingResult::Pending,
+            result: voting_result::pending(),
             end_timestamp_ms,
         });
 }
@@ -323,7 +319,7 @@ fun validator_vote_mut(proposal: &mut Proposal, validator_address: address): &mu
 fun is_voting_enabled(proposal: &Proposal, clock: &Clock): bool {
     proposal.active_data.is_none() 
     || 
-    (proposal.active_data.is_some_and!(|data| data.result == VotingResult::Pending && data.end_timestamp_ms > clock.timestamp_ms()))
+    (proposal.active_data.is_some_and!(|data| data.result == voting_result::pending() && data.end_timestamp_ms > clock.timestamp_ms()))
 }
 
 fun is_pre_vote(proposal: &Proposal): bool {
@@ -333,6 +329,11 @@ fun is_pre_vote(proposal: &Proposal): bool {
 /// Voting is finalized only if the result is not pending yet.
 fun is_finalized(proposal: &Proposal): bool {
     proposal.active_data.is_some_and!(|data| {
-        data.result != VotingResult::Pending
+        data.result != voting_result::pending()
     })
+}
+
+#[test_only]
+public fun result(proposal: &Proposal): VotingResult {
+    proposal.active_data.borrow().result
 }

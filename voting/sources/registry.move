@@ -6,10 +6,13 @@ use sui::sui::SUI;
 use sui::table_vec::{Self, TableVec};
 use voting::proposal::Proposal;
 
-/// 1 day in MS, so we can derive other dates.
-const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+#[error(code = 1)]
+const EFeeNotValid: vector<u8> = b"The fee is not valid. 1000 SUI is required.";
 
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const VOTE_DURATION_MS: u64 = 14 * DAY_MS;
+const ACTIVATION_FEE: u64 = 1_000 * MIST_PER_SUI;
+const MIST_PER_SUI: u64 = 1_000_000_000;
 
 public struct VotingRegistry has key {
     id: UID,
@@ -36,9 +39,15 @@ public fun activate_proposal(
     clock: &Clock,
     ctx: &TxContext,
 ) {
+    assert!(fee.value() == ACTIVATION_FEE, EFeeNotValid);
     registry.proposals.push_back(object::id(proposal));
     let end_timestamp_ms = clock.timestamp_ms() + VOTE_DURATION_MS;
     proposal.activate(fee, end_timestamp_ms, ctx);
+}
+
+#[test_only]
+public fun activation_fee(): u64 {
+    ACTIVATION_FEE / 1_000_000_000
 }
 
 #[test_only]
