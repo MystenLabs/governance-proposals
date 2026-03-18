@@ -5,6 +5,9 @@ use sui_system::staking_pool::StakedSui;
 use sui_system::sui_system::SuiSystemState;
 use voting::vote_option::VoteOption;
 
+/// Each staker can actively vote for up to 100 different proposals.
+const MAX_VOTES: u64 = 100;
+
 // Votes are not empty so the voting stake cannot be deleted.
 #[error(code = 0)]
 const EVotesNotEmpty: vector<u8> =
@@ -16,13 +19,16 @@ const ENotActivated: vector<u8> =
 const EVoteAlreadyCast: vector<u8> = b"You have already cast your vote for this proposal.";
 #[error(code = 3)]
 const EVoteNotCast: vector<u8> = b"You have not casted a vote for this proposal.";
+#[error(code = 4)]
+const EVoteLimitReached: vector<u8> =
+    b"You have reached the maximum number of votes. Clean up your finalized votes before casting a new one.";
 
 /// `VotingStake` allows a staker to wrap their `StakedSui` object, in order to vote for
 /// governance proposals.
 public struct VotingStake has key, store {
     id: UID,
     // Store the list of votes this
-    votes: VecMap<u64, VoteOption>,
+    votes: VecMap<ID, VoteOption>,
     // Store the staked sui so we cannot "cancel" our vote.
     staked_sui: StakedSui,
     // Store the validator address so we can avoid "pool_id" complexity
@@ -37,7 +43,7 @@ public fun new(
     staked_sui: StakedSui,
     ctx: &mut TxContext,
 ): VotingStake {
-    assert!(staked_sui.activation_epoch() >= ctx.epoch(), ENotActivated);
+    assert!(ctx.epoch() >= staked_sui.activation_epoch(), ENotActivated);
     let validator_address = system_state.validator_address_by_pool_id(&staked_sui.pool_id());
 
     VotingStake {
@@ -60,19 +66,20 @@ public fun validator_address(voting_stake: &VotingStake): address {
     voting_stake.validator_address
 }
 
-public fun vote(stake: &VotingStake, sequence_no: u64): VoteOption {
-    assert!(stake.votes.contains(&sequence_no), EVoteNotCast);
-    *stake.votes.get(&sequence_no)
+public fun vote(stake: &VotingStake, vote_id: ID): VoteOption {
+    assert!(stake.votes.contains(&vote_id), EVoteNotCast);
+    *stake.votes.get(&vote_id)
 }
 
-public(package) fun add_vote(stake: &mut VotingStake, sequence_no: u64, vote: VoteOption) {
-    assert!(!stake.votes.contains(&sequence_no), EVoteAlreadyCast);
-    stake.votes.insert(sequence_no, vote);
+public(package) fun add_vote(stake: &mut VotingStake, vote_id: ID, vote: VoteOption) {
+    assert!(stake.votes.length() < MAX_VOTES, EVoteLimitReached);
+    assert!(!stake.votes.contains(&vote_id), EVoteAlreadyCast);
+    stake.votes.insert(vote_id, vote);
 }
 
-public(package) fun remove_vote(stake: &mut VotingStake, sequence_no: u64): VoteOption {
-    assert!(stake.votes.contains(&sequence_no), EVoteNotCast);
-    let (_, vote) = stake.votes.remove(&sequence_no);
+public(package) fun remove_vote(stake: &mut VotingStake, vote_id: ID): VoteOption {
+    assert!(stake.votes.contains(&vote_id), EVoteNotCast);
+    let (_, vote) = stake.votes.remove(&vote_id);
     vote
 }
 

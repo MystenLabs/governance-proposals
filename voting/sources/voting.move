@@ -1,11 +1,12 @@
-module voting::voting;
+module voting::proposal;
 
 use std::string::String;
+use sui::balance::Balance;
 use sui::clock::Clock;
 use sui::event;
+use sui::sui::SUI;
 use sui::vec_map::{Self, VecMap};
 use sui_system::sui_system::{SuiSystemState, active_validator_addresses};
-use voting::registry::VotingConfig;
 use voting::vote_option::VoteOption;
 use voting::voting_power::VotingStake;
 
@@ -17,23 +18,18 @@ const EVotingNotOpen: u64 = 2;
 const EVotingStillOpen: u64 = 4;
 /// Tries to finalize while the vote has already been finalized.
 const EVotingAlreadyFinalized: u64 = 5;
-/// Tries to execute a voting that has not passed.
+/// Tries to execute a proposal that has not passed.
 const EVotingNotPassed: u64 = 6;
 /// Tries to vote twice.
 const EVoteAlreadyCast: u64 = 7;
-/// Tries to finalize while the vote has not been active.
-const EVotingNotActive: u64 = 8;
-
-const ECannotClearVoteIfActive: u64 = 8;
-
-public struct VoteDuration has drop, store {
-    /// The timestamp at which the vote has officially started.
-    start_timestamp_ms: u64,
-    /// The timestamp at which "early" finish can be made.
-    minimum_duration_timestamp_ms: u64,
-    /// The "end of voting" timestamp (2 weeks after starting)
-    end_timestamp_ms: u64,
-}
+/// Tries to finalize while the vote is still in the pre-vote phase.
+const ECannotFinalizePreVoteProposal: u64 = 9;
+/// Tries to activate a proposal that is already active.
+const EProposalAlreadyActive: u64 = 10;
+/// Tries to withdraw the fee but is not the proposer.
+const ENotProposer: u64 = 11;
+/// Tries to withdraw the fee but the proposal has not passed.
+const EFeeNotWithdrawable: u64 = 12;
 
 /// A validator's vote consists of two pieces:
 /// 1. The `explicit` vote that the validator has voted for
@@ -48,61 +44,74 @@ public struct ValidatorVote has drop, store {
     total_staker_votes: VecMap<VoteOption, u64>,
 }
 
-/// The `Voting` object, which holds an individdual vote.
-public struct Voting has key {
+/// The `Proposal` object, which holds an individual vote.
+public struct Proposal has key {
     id: UID,
-    /// The `sequence_num` of the vote. It's our internal identifier for a vote.
-    sequence_no: u64,
-    /// Hold the status of the vote:
-    /// - PreVote: The vote has not started yet.
-    /// - Active: The vote is active.
-    /// - Finalized: The vote has been finalized (a decision has been made.).
-    status: VotingStatus,
-    /// Result of the vote:
-    /// - Pending: The vote is still pending.
-    /// - Passed: The vote has passed.
-    /// - NotPassed: The vote has not passed.
-    result: VotingResult,
-    /// Visual description, like what a SIP would contain.
+    /// Visual description, explain what the proposal is about
     description: String,
-    /// Information about the duration of the vote (start, early finish, end)
-    duration: VoteDuration,
     /// For each validator, we store the vote (if it is cast)
     /// and the `staker_votes`, which is the total of votes
     validator_votes: VecMap<address, ValidatorVote>,
-}
-
-public enum VotingStatus has copy, drop, store {
-    PreVote,
-    Active,
-    Finalized,
+    /// The proposer of this voting
+    proposer: address,
+    /// The proposal data: When a proposal gets active, the data changes.
+    active_data: Option<ActiveProposalData>,
 }
 
 public enum VotingResult has copy, drop, store {
     Pending,
     Passed,
     NotPassed,
+    Vetoed,
+}
+
+public struct ActiveProposalData has store {
+    result: VotingResult,
+    end_timestamp_ms: u64,
+    /// The bond associated with the proposal.
+    fee: Balance<SUI>,
 }
 
 public struct ValidatorVoted has copy, drop, store {
     voting_id: ID,
-    sequence_no: u64,
     validator_address: address,
     vote: VoteOption,
 }
 
+/// Create a new proposal in the pre-vote state.
+public fun create_and_share(description: String, ctx: &mut TxContext) {
+    transfer::share_object(Proposal {
+        id: object::new(ctx),
+        description,
+        validator_votes: vec_map::empty(),
+        proposer: ctx.sender(),
+        active_data: option::none(),
+    });
+}
+
+/// Withdraw the fee from a passed proposal. Only the proposer can call this.
+public fun withdraw_fee(proposal: &mut Proposal, ctx: &mut TxContext): Balance<SUI> {
+    assert!(proposal.proposer == ctx.sender(), ENotProposer);
+    assert!(
+        proposal.active_data.is_some_and!(|data| data.result == VotingResult::Passed),
+        EFeeNotWithdrawable,
+    );
+    proposal.active_data.borrow_mut().fee.withdraw_all()
+}
+
+public fun proposer(proposal: &Proposal): address {
+    proposal.proposer
+}
+
 /// A validator can vote in favour of an outcome.
 public fun vote_as_validator(
-    voting: &mut Voting,
+    proposal: &mut Proposal,
     system_state: &mut SuiSystemState,
-    config: &VotingConfig,
     vote: VoteOption,
     clock: &Clock,
     ctx: &mut TxContext,
 ) {
-    config.assert_valid_version();
-    assert!(voting.is_open_for_voting(clock), EVotingNotOpen);
-
+    assert!(proposal.is_voting_enabled(clock), EVotingNotOpen);
     let validator_address = ctx.sender();
 
     assert!(
@@ -110,16 +119,15 @@ public fun vote_as_validator(
         ENotActiveValidator,
     );
 
-    let validator_vote = voting.validator_vote_mut(validator_address);
+    let validator_vote = proposal.validator_vote_mut(validator_address);
 
-    // TODO: Do we wanna allow vote switching for validators?
+    // TODO: Do we wanna allow vote switching?
     assert!(validator_vote.vote.is_none(), EVoteAlreadyCast);
 
     validator_vote.vote = option::some(vote);
 
     event::emit(ValidatorVoted {
-        voting_id: voting.id.to_inner(),
-        sequence_no: voting.sequence_no,
+        voting_id: proposal.id.to_inner(),
         validator_address,
         vote,
     });
@@ -127,21 +135,19 @@ public fun vote_as_validator(
 
 /// Allow a `staker` to vote using their `VotingStake` object.
 public fun vote_as_staker(
-    voting: &mut Voting,
-    config: &VotingConfig,
+    proposal: &mut Proposal,
     stake: &mut VotingStake,
     vote: VoteOption,
     clock: &Clock,
     _ctx: &mut TxContext,
 ) {
-    config.assert_valid_version();
-    assert!(voting.is_open_for_voting(clock), EVotingNotOpen);
+    assert!(proposal.is_voting_enabled(clock), EVotingNotOpen);
 
     // Add the vote to the `VotingStake`'s data. Aborts if already voted for this seq number.
-    stake.add_vote(voting.sequence_no, vote);
+    stake.add_vote(proposal.id.to_inner(), vote);
 
     // update the staking's validator
-    let validator_vote = voting.validator_vote_mut(stake.validator_address());
+    let validator_vote = proposal.validator_vote_mut(stake.validator_address());
 
     //  update the validator's staker votes.
     if (!validator_vote.total_staker_votes.contains(&vote)) {
@@ -154,34 +160,41 @@ public fun vote_as_staker(
 
 /// Removes a staker's vote.
 /// 1. If the vote is finalized, we only clear the `VotingStake` object
-/// 2. If the vote is not finalized, we update the counters in the voting system.
-public fun remove_staker_vote(voting: &mut Voting, stake: &mut VotingStake) {
+/// 2. If the vote is not finalized, we update the counters in the proposal system.
+public fun remove_staker_vote(proposal: &mut Proposal, stake: &mut VotingStake) {
     // TODO: do we wanna allow this regardless of whether it's active (so allowing stakers to change
-    // their vote OR even leave the voting process?)
-    assert!(voting.status != VotingStatus::Active, ECannotClearVoteIfActive);
-    let selected_option = stake.remove_vote(voting.sequence_no);
+    let selected_option = stake.remove_vote(proposal.id.to_inner());
 
-    // If the vote is finalized, we can return early.
-    if (voting.status == VotingStatus::Finalized) return;
+    // If the vote is finalized, we can return early (safe return).
+    if (proposal.is_finalized()) return;
 
     let staker_vote = stake.staked_sui().amount();
-    let validator_vote = voting.validator_vote_mut(stake.validator_address());
+    let validator_vote = proposal.validator_vote_mut(stake.validator_address());
 
     // Deduct the "votes" from the validator's staker votes.
     *validator_vote.total_staker_votes.get_mut(&selected_option) =
         *validator_vote.total_staker_votes.get(&selected_option) - staker_vote;
 }
 
-/// Finalize the vote (either early or in the end)
-public fun finalize(
-    voting: &mut Voting,
-    system_state: &mut SuiSystemState,
-    config: &VotingConfig,
-    clock: &Clock,
-    ctx: &mut TxContext,
-) {
-    assert!(voting.status == VotingStatus::Active, EVotingNotActive);
-    voting.status = VotingStatus::Finalized;
+/// Finalize the vote:
+/// The vote can be finalized iff:
+/// 1. The vote is not in the pre-vote phase
+/// 2. The vote is not already finalized
+/// 3. Either the end timestamp has been reached, OR we have hit one of the following conditions:
+///    a. We have hit 2/3 yes votes (passed early)
+///    b. We have hit 1/3 no with veto (vetoed early)
+///    c. We have hit 1/2 no, abstain, or no with veto votes (failed early)
+///
+/// Result (vetoed takes priority over passing):
+/// - `Vetoed`    if no-with-veto > 1/3 of total stake
+/// - `Passed`    if yes > 2/3 of total stake
+/// - `NotPassed` otherwise
+///
+/// The "fee" can only be returned to the proposer if the vote was finalized as `Passed`
+public fun finalize(proposal: &mut Proposal, system_state: &mut SuiSystemState, clock: &Clock) {
+    assert!(!proposal.is_pre_vote(), ECannotFinalizePreVoteProposal);
+    // Verify we have not already finalized
+    assert!(!proposal.is_finalized(), EVotingAlreadyFinalized);
 
     let mut yes_stakes = 0;
     let mut no_stakes = 0;
@@ -199,12 +212,12 @@ public fun finalize(
         validators_total_stake = validators_total_stake + validator_stake;
 
         // Collect the votes for each validator
-        let validator_vote = voting.validator_vote_mut(validator);
+        let validator_vote = proposal.validator_vote_mut(validator);
 
         // Collect the votes for each validator
         let (option, stake) = (*&validator_vote.total_staker_votes).into_keys_values();
 
-        let total_explicit_stake = 0;
+        let mut total_explicit_stake = 0;
 
         option.zip_do!(stake, |option, stake| {
             total_explicit_stake = total_explicit_stake + stake;
@@ -235,92 +248,79 @@ public fun finalize(
             }
         }
     });
+
+    let active_data = proposal.active_data.borrow_mut();
+
+    let total_stake = validators_total_stake as u128;
+
+    // A proposal passes if yes votes exceed 2/3 of total stake.
+    let passed = (yes_stakes as u128) * 3 > total_stake * 2;
+
+    // A proposal is vetoed if no-with-veto exceeds 1/3 of total stake.
+    let vetoed = (no_with_veto_stakes as u128) * 3 > total_stake;
+
+    // A proposal fails early if no + abstain + no_with_veto exceed 1/2 of total stake.
+    let failed = ((no_stakes + abstain_stakes + no_with_veto_stakes) as u128) * 2 > total_stake;
+
+    let duration_reached = clock.timestamp_ms() >= active_data.end_timestamp_ms;
+
+    // We can finalize if the duration has been reached, or an early-termination threshold is met.
+    assert!(duration_reached || passed || vetoed || failed, EVotingStillOpen);
+
+    active_data.result = if (vetoed) {
+        VotingResult::Vetoed
+    } else if (passed) {
+        VotingResult::Passed
+    } else {
+        VotingResult::NotPassed
+    };
+}
+
+/// Promote a pre-vote proposal into an active one.
+/// The fee is collected at activation time as spam protection.
+public(package) fun activate(proposal: &mut Proposal, fee: Balance<SUI>, end_timestamp_ms: u64, ctx: &TxContext) {
+    assert!(proposal.is_pre_vote(), EProposalAlreadyActive);
+    assert!(proposal.proposer == ctx.sender(), ENotProposer);
+
+    proposal
+        .active_data
+        .fill(ActiveProposalData {
+            fee,
+            result: VotingResult::Pending,
+            end_timestamp_ms,
+        });
 }
 
 /// Get mutably the `ValidatorVote` for a given validator address.
 /// If the entry does not exist, it gets created implicitly.
-fun validator_vote_mut(voting: &mut Voting, validator_address: address): &mut ValidatorVote {
-    if (!voting.validator_votes.contains(&validator_address)) {
-        voting
+fun validator_vote_mut(proposal: &mut Proposal, validator_address: address): &mut ValidatorVote {
+    if (!proposal.validator_votes.contains(&validator_address)) {
+        proposal
             .validator_votes
             .insert(
                 validator_address,
                 ValidatorVote { vote: option::none(), total_staker_votes: vec_map::empty() },
             );
     };
-    voting.validator_votes.get_mut(&validator_address)
+    proposal.validator_votes.get_mut(&validator_address)
 }
 
-// /// Finalize a vote
-// public fun finalize(voting: &mut Voting, config: &VotingConfig, clock: &Clock, ctx: &TxContext) {
-//     assert!(voting.status == VotingStatus::Active, EVotingNotActive);
-//     assert!(voting.result == VotingResult::Pending, EVotingAlreadyFinalized);
+/// Voting is enabled:
+/// 1. If we're on pre-vote phase
+/// 2. If we're on active phase and (a) there is no result yet and (b) the end timestamp has not passed
+fun is_voting_enabled(proposal: &Proposal, clock: &Clock): bool {
+    proposal.active_data.is_none() 
+    || 
+    (proposal.active_data.is_some_and!(|data| data.result == VotingResult::Pending && data.end_timestamp_ms > clock.timestamp_ms()))
+}
 
-//     let mut yes_stakes = 0;
-//     let mut no_stakes = 0;
-//     let mut abstain_stakes = 0;
+fun is_pre_vote(proposal: &Proposal): bool {
+    proposal.active_data.is_none()
+}
 
-//     let (addresses, finalized_stakes) = snapshot.finalized_stake().into_keys_values();
-
-//     addresses.zip_do!(finalized_stakes, |addr, stake| {
-//         if (voting.votes.contains(&addr)) {
-//             let vote = voting.votes.get(&addr);
-
-//             if (vote == yes_vote!()) {
-//                 yes_stakes = yes_stakes + stake;
-//             };
-
-//             if (vote == no_vote!()) {
-//                 no_stakes = no_stakes + stake;
-//             };
-
-//             if (vote == abstain_vote!()) {
-//                 abstain_stakes = abstain_stakes + stake;
-//             };
-//         };
-//     });
-
-//     let total_stake = finalized_stakes.fold!(0, |acc, stake| acc + stake);
-
-//     // Max a u64 can fit (with MIST) is 18B, but our fixed supply is 10B. Upcasting to keep it safe.
-//     let participation_quorum_reached =
-//         (((yes_stakes as u128) + (no_stakes as u128)) * 2) > total_stake as u128;
-
-//     // Vote has pased if yes > no, and we have at least 50% participation between yes|no.
-//     let passed = yes_stakes > no_stakes && participation_quorum_reached;
-
-//     let participating_stakes = yes_stakes + no_stakes + abstain_stakes;
-//     let non_participating_stakes = total_stake - participating_stakes;
-
-//     let has_majority = yes_stakes > (no_stakes + non_participating_stakes);
-
-//     // Vote can end early if we reached the minimum timestamp, we have 50% participation across yes/no &
-//     // `non_participating_stakes` cannot change the narrative even if they voted NO.
-//     let can_end_early =
-//         voting.minimum_timestamp_reached(clock) && has_majority && participation_quorum_reached;
-
-//     assert!(voting.is_completed(clock) || can_end_early, EVotingStillOpen);
-
-//     voting.result = if (passed) {
-//         VotingResult::Passed
-//     } else {
-//         VotingResult::NotPassed
-//     };
-
-// }
-
-// public fun passed(voting: &GovernanceVoting): bool {
-//     voting.result == VotingResult::Passed
-// }
-
-// public fun votes(voting: &GovernanceVoting): VecMap<address, String> {
-//     voting.votes
-// }
-
-public fun is_open_for_voting(voting: &Voting, clock: &Clock): bool {
-    let current_timestamp_ms = clock.timestamp_ms();
-
-    current_timestamp_ms >= voting.duration.start_timestamp_ms && 
-    current_timestamp_ms < voting.duration.end_timestamp_ms && 
-    voting.result == VotingResult::Pending
+/// Voting is finalized only if the result is not pending yet.
+fun is_finalized(proposal: &Proposal): bool {
+    proposal.active_data.is_some_and!(|data| {
+        data.result != VotingResult::Pending
+    })
 }
