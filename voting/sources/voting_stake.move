@@ -1,4 +1,4 @@
-module voting::voting_power;
+module voting::voting_stake;
 
 use sui::vec_map::{Self, VecMap};
 use sui_system::staking_pool::StakedSui;

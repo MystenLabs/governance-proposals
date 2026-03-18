@@ -8,7 +8,7 @@ use sui::sui::SUI;
 use sui::vec_map::{Self, VecMap};
 use sui_system::sui_system::{SuiSystemState, active_validator_addresses};
 use voting::vote_option::VoteOption;
-use voting::voting_power::VotingStake;
+use voting::voting_stake::VotingStake;
 
 /// Tries to vote as a non-active validator!
 #[error(code = 1)]
