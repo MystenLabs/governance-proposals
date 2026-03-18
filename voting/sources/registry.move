@@ -9,20 +9,19 @@ use voting::proposal::Proposal;
 /// 1 day in MS, so we can derive other dates.
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
+const VOTE_DURATION_MS: u64 = 14 * DAY_MS;
+
 public struct VotingRegistry has key {
     id: UID,
-    vote_duration_ms: u64,
     /// Tracking the activated proposal IDs.
-    /// This does not include proposals that have not been promoted
-    /// to the active state.
-    /// To get a proposal in here, a fee has to be locked.
+    /// This does not include proposals that have not been promoted to the active state.
+    /// To get a proposal in here, a fee has to be withheld.
     proposals: TableVec<ID>,
 }
 
 fun init(ctx: &mut TxContext) {
     transfer::share_object(VotingRegistry {
         id: object::new(ctx),
-        vote_duration_ms: 14 * DAY_MS,
         proposals: table_vec::empty(ctx),
     });
 }
@@ -38,7 +37,7 @@ public fun activate_proposal(
     ctx: &TxContext,
 ) {
     registry.proposals.push_back(object::id(proposal));
-    let end_timestamp_ms = clock.timestamp_ms() + registry.vote_duration_ms;
+    let end_timestamp_ms = clock.timestamp_ms() + VOTE_DURATION_MS;
     proposal.activate(fee, end_timestamp_ms, ctx);
 }
 

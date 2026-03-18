@@ -11,25 +11,32 @@ use voting::vote_option::VoteOption;
 use voting::voting_power::VotingStake;
 
 /// Tries to vote as a non-active validator!
-const ENotActiveValidator: u64 = 1;
+#[error(code = 1)]
+const ENotActiveValidator: vector<u8> = b"You are not an active validator.";
 /// Tries to vote before (or after) the limits
-const EVotingNotOpen: u64 = 2;
+#[error(code = 2)]
+const EVotingNotOpen: vector<u8> = b"Voting is not open for this proposal.";
 /// Tries to finalize while `end_timestamp_ms` has not been reached.
-const EVotingStillOpen: u64 = 4;
+#[error(code = 3)]
+const EVotingStillOpen: vector<u8> = b"Voting is still open for this proposal.";
 /// Tries to finalize while the vote has already been finalized.
-const EVotingAlreadyFinalized: u64 = 5;
-/// Tries to execute a proposal that has not passed.
-const EVotingNotPassed: u64 = 6;
+#[error(code = 4)]
+const EVotingAlreadyFinalized: vector<u8> = b"The vote has already been finalized.";
 /// Tries to vote twice.
-const EVoteAlreadyCast: u64 = 7;
+#[error(code = 5)]
+const EVoteAlreadyCast: vector<u8> = b"You have already cast your vote for this proposal.";
 /// Tries to finalize while the vote is still in the pre-vote phase.
-const ECannotFinalizePreVoteProposal: u64 = 9;
+#[error(code = 6)]
+const ECannotFinalizePreVoteProposal: vector<u8> = b"The vote is still in the pre-vote phase.";
 /// Tries to activate a proposal that is already active.
-const EProposalAlreadyActive: u64 = 10;
+#[error(code = 7)]
+const EProposalAlreadyActive: vector<u8> = b"The proposal is already active.";
 /// Tries to withdraw the fee but is not the proposer.
-const ENotProposer: u64 = 11;
+#[error(code = 8)]
+const ENotProposer: vector<u8> = b"You are not the proposer of this proposal.";
 /// Tries to withdraw the fee but the proposal has not passed.
-const EFeeNotWithdrawable: u64 = 12;
+#[error(code = 9)]
+const EFeeNotWithdrawable: vector<u8> = b"The proposal has not passed.";
 
 /// A validator's vote consists of two pieces:
 /// 1. The `explicit` vote that the validator has voted for
@@ -278,7 +285,12 @@ public fun finalize(proposal: &mut Proposal, system_state: &mut SuiSystemState, 
 
 /// Promote a pre-vote proposal into an active one.
 /// The fee is collected at activation time as spam protection.
-public(package) fun activate(proposal: &mut Proposal, fee: Balance<SUI>, end_timestamp_ms: u64, ctx: &TxContext) {
+public(package) fun activate(
+    proposal: &mut Proposal,
+    fee: Balance<SUI>,
+    end_timestamp_ms: u64,
+    ctx: &TxContext,
+) {
     assert!(proposal.is_pre_vote(), EProposalAlreadyActive);
     assert!(proposal.proposer == ctx.sender(), ENotProposer);
 
