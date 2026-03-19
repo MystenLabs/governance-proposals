@@ -3,7 +3,6 @@ module voting::registry;
 use sui::balance::Balance;
 use sui::clock::Clock;
 use sui::sui::SUI;
-use sui::table_vec::{Self, TableVec};
 use voting::proposal::Proposal;
 
 #[error(code = 1)]
@@ -17,15 +16,19 @@ const MIST_PER_SUI: u64 = 1_000_000_000;
 public struct VotingRegistry has key {
     id: UID,
     /// Tracking the activated proposal IDs.
+    ///
+    /// This can hold up to a max of 7500 proposals, which is more than enough for the lifetime of the contract, given that
+    /// it costs 1.000 SUI / proposal minimum. This is an intentional trade-off to gain RPC simplicity.
+    ///
     /// This does not include proposals that have not been promoted to the active state.
     /// To get a proposal in here, a fee has to be withheld.
-    proposals: TableVec<ID>,
+    proposals: vector<ID>,
 }
 
 fun init(ctx: &mut TxContext) {
     transfer::share_object(VotingRegistry {
         id: object::new(ctx),
-        proposals: table_vec::empty(ctx),
+        proposals: vector[],
     });
 }
 

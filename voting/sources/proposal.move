@@ -81,7 +81,7 @@ public struct ValidatorVoted has copy, drop, store {
 }
 
 /// Create a new proposal in the pre-vote state.
-public fun create_and_share(description: String, ctx: &mut TxContext) {
+entry fun create_and_share(description: String, ctx: &mut TxContext) {
     transfer::share_object(Proposal {
         id: object::new(ctx),
         description,
