@@ -1,4 +1,4 @@
-# Sui Emergency Governance
+# Governance Proposals
 
 An on-chain governance package that enables stake-weighted voting by validators and their delegators, designed for emergency situations on the Sui network.
 
