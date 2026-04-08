@@ -4,6 +4,8 @@ An on-chain governance package that enables stake-weighted voting by validators 
 
 This is **not** meant to replace the existing SIP process. It is a dedicated mechanism for responding to unexpected, time-sensitive situations where the validator set needs to reach consensus quickly.
 
+_The design is inspired by [Cosmos's on-chain governance](https://docs.cosmos.network/hub/latest/governance/process)_
+
 ## Overview
 
 The system implements a two-phase proposal lifecycle with stake-weighted voting. Votes are weighted by the amount of staked SUI, and both validators and individual stakers can participate. The voting options are: **Yes**, **No**, **Abstain**, and **No With Veto**.
