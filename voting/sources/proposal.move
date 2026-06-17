@@ -192,7 +192,7 @@ public fun progress(proposal: &Proposal, system_state: &mut SuiSystemState): Vot
     let mut validators_total_stake = 0;
 
     active_validator_set.do!(|validator| {
-        let validator_stake = system_state.validator_stake_amount(validator);
+        let validator_stake = system_state.active_validator_stake_amount(validator);
         validators_total_stake = validators_total_stake + validator_stake;
 
         if (!proposal.validator_votes.contains(&validator)) return;
