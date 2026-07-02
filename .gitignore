@@ -1,0 +1,9 @@
+node_modules/
+package_summaries/
+dist/
+.localnet
+# Ephemeral localnet publication records written by `sui client test-publish`.
+Pub.*.toml
+# Local env overrides (e.g. localnet deployment ids from scripts/publish.sh).
+.env.local
+.env.*.local

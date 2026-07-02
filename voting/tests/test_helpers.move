@@ -19,7 +19,11 @@ public macro fun test_tx($f: |&mut TestRunner, &mut VotingRegistry, &mut Proposa
 
     let scenario = runner.scenario_mut();
     scenario.next_tx(proposer());
-    proposal::create_and_share(b"Test proposal".to_string(), scenario.ctx());
+    proposal::create_and_share(
+        b"Test proposal".to_string(),
+        b"Test proposal body".to_string(),
+        scenario.ctx(),
+    );
 
     let scenario = runner.scenario_mut();
     scenario.next_tx(proposer());
