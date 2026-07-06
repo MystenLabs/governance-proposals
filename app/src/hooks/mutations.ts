@@ -9,7 +9,7 @@ import {
   withdrawFee,
 } from "../contracts/voting/proposal";
 import { activateProposal } from "../contracts/voting/registry";
-import { _new as newVotingStake, destroy } from "../contracts/voting/voting_stake";
+import { _new as newVotingStake, destroy, keep } from "../contracts/voting/voting_stake";
 import { ACTIVATION_FEE_MIST } from "../config";
 import { useDeployment } from "./queries";
 import { VOTE_BUILDER, addValidatorVote } from "../lib/tx";
@@ -161,12 +161,12 @@ export function useWithdrawFee(proposalId: string) {
 export function useWrapStake() {
   const run = useRunner();
   const invalidate = useInvalidateGovernance();
-  const account = useCurrentAccount();
   return useMutation({
+    // `VotingStake` is `key`-only, so `keep` persists it instead of `transferObjects`.
     mutationFn: (stakedSuiId: string) =>
       run((tx) => {
         const stake = tx.add(newVotingStake({ arguments: { stakedSui: stakedSuiId } }));
-        tx.transferObjects([stake], account!.address);
+        tx.add(keep({ arguments: { votingStake: stake } }));
       }),
     onSuccess: invalidate,
   });

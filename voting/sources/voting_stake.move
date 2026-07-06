@@ -23,9 +23,9 @@ const EVoteNotCast: vector<u8> = b"You have not casted a vote for this proposal.
 const EVoteLimitReached: vector<u8> =
     b"You have reached the maximum number of votes. Clean up your finalized votes before casting a new one.";
 
-/// `VotingStake` allows a staker to wrap their `StakedSui` object, in order to vote for
-/// governance proposals.
-public struct VotingStake has key, store {
+/// `VotingStake` wraps a `StakedSui` so a staker can vote on governance proposals.
+/// `key`-only (no `store`) keeps it account-bound: it can't be shared or transferred away.
+public struct VotingStake has key {
     id: UID,
     // Store the list of votes this
     votes: VecMap<ID, VoteOption>,
@@ -52,6 +52,11 @@ public fun new(
         staked_sui,
         validator_address,
     }
+}
+
+/// Persist a `VotingStake` in the caller's own account.
+public fun keep(voting_stake: VotingStake, ctx: &TxContext) {
+    transfer::transfer(voting_stake, ctx.sender());
 }
 
 /// Destroy the `VotingStake` object, getting back the `StakedSui`
