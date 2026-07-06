@@ -41,6 +41,29 @@ export function _new(options: NewOptions) {
         arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
     });
 }
+export interface KeepArguments {
+    votingStake: RawTransactionArgument<string>;
+}
+export interface KeepOptions {
+    package?: string;
+    arguments: KeepArguments | [
+        votingStake: RawTransactionArgument<string>
+    ];
+}
+/** Persist a `VotingStake` in the caller's own account. */
+export function keep(options: KeepOptions) {
+    const packageAddress = options.package ?? '@local-pkg/voting';
+    const argumentsTypes = [
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["votingStake"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'voting_stake',
+        function: 'keep',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+    });
+}
 export interface DestroyArguments {
     votingStake: RawTransactionArgument<string>;
 }
