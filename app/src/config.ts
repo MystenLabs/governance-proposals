@@ -31,17 +31,17 @@ const localnet: Deployment | undefined =
 
 /** Deployed `voting` package + its shared `VotingRegistry`, per network. */
 export const DEPLOYMENTS: Partial<Record<Network, Deployment>> = {
-  testnet: {
+  mainnet: {
     packageId:
-      "0xffde959c12dd400fe899406882c173493e0792399e39732e4fccb48b9644cb00",
+      "0x3ae90cc3c46ada2e298de5c18d2dd731bac6622ddebc7c9dd903f732dbc96dc2",
     registryId:
-      "0xc9bed90b366e90927f071941848219a8e44c6de9832eb3dc23e9153ea9fed48c",
+      "0x02d845287a58928fe3aa34ccf780d6a6d5bf630b0c3b486828fa926488ac7365",
   },
   ...(localnet && { localnet }),
 };
 
-/** Prefer localnet when it's configured — you're clearly developing against it. */
-export const DEFAULT_NETWORK: Network = localnet ? "localnet" : "testnet";
+/** Prefer localnet when configured (active development), otherwise mainnet. */
+export const DEFAULT_NETWORK: Network = localnet ? "localnet" : "mainnet";
 
 export const MIST_PER_SUI = 1_000_000_000n;
 /** Spam-protection bond locked on activation (`registry::ACTIVATION_FEE`). */

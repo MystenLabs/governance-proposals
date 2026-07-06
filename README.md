@@ -1,5 +1,11 @@
 # Governance Proposals
 
+## Mainnet deployment
+
+- **Package:** [`0x3ae90cc3c46ada2e298de5c18d2dd731bac6622ddebc7c9dd903f732dbc96dc2`](https://suiscan.xyz/mainnet/object/0x3ae90cc3c46ada2e298de5c18d2dd731bac6622ddebc7c9dd903f732dbc96dc2)
+- **Registry:** [`0x02d845287a58928fe3aa34ccf780d6a6d5bf630b0c3b486828fa926488ac7365`](https://suiscan.xyz/mainnet/object/0x02d845287a58928fe3aa34ccf780d6a6d5bf630b0c3b486828fa926488ac7365)
+- **Immutable:** the upgrade capability was destroyed in tx [`8USNSTqeS9RqKQhfC1WhxGdi54GCJ2jc6ojaZNeYDuSb`](https://suiscan.xyz/mainnet/tx/8USNSTqeS9RqKQhfC1WhxGdi54GCJ2jc6ojaZNeYDuSb) — the package can no longer be upgraded.
+
 An on-chain governance package that enables stake-weighted voting by validators and their delegators, designed for emergency situations on the Sui network.
 
 This is **not** meant to replace the existing SIP process. It is a dedicated mechanism for responding to unexpected, time-sensitive situations where the validator set needs to reach consensus quickly.
