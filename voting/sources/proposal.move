@@ -39,6 +39,15 @@ const ENotProposer: vector<u8> = b"You are not the proposer of this proposal.";
 /// Tries to withdraw the fee but the proposal has not passed.
 #[error(code = 9)]
 const EFeeNotWithdrawable: vector<u8> = b"The proposal has not passed.";
+/// Tries to create a proposal with an empty title.
+#[error(code = 10)]
+const ETitleEmpty: vector<u8> = b"The proposal title must not be empty.";
+/// Tries to create a proposal with a title over `MAX_TITLE_LEN` bytes.
+#[error(code = 11)]
+const ETitleTooLong: vector<u8> = b"The proposal title is too long.";
+
+/// Maximum byte length of a proposal title.
+const MAX_TITLE_LEN: u64 = 128;
 
 /// A validator's vote consists of two pieces:
 /// 1. The `explicit` vote that the validator has voted for
@@ -56,6 +65,8 @@ public struct ValidatorVote has drop, store {
 /// The `Proposal` object, which holds an individual vote.
 public struct Proposal has key {
     id: UID,
+    /// Short, single-line human-readable title shown in lists and headers.
+    title: String,
     /// Visual description, explain what the proposal is about
     description: String,
     /// For each validator, we store the vote (if it is cast)
@@ -81,9 +92,13 @@ public struct ValidatorVoted has copy, drop, store {
 }
 
 /// Create a new proposal in the pre-vote state.
-entry fun create_and_share(description: String, ctx: &mut TxContext) {
+entry fun create_and_share(title: String, description: String, ctx: &mut TxContext) {
+    let title_len = title.length();
+    assert!(title_len > 0, ETitleEmpty);
+    assert!(title_len <= MAX_TITLE_LEN, ETitleTooLong);
     transfer::share_object(Proposal {
         id: object::new(ctx),
+        title,
         description,
         validator_votes: vec_map::empty(),
         proposer: ctx.sender(),
